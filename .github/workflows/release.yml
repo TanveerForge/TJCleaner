@@ -81,18 +81,19 @@ jobs:
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-      # This repo uses SHA-256 object IDs; actions/checkout init's a repo
-      # locally first, so force the git client to sha256 or fetch fails
-      # with "mismatched algorithms: client sha1; server sha256".
-      GIT_DEFAULT_OBJECT_FORMAT: sha256
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-        with:
-          # Fetch by ref name (branch or tag that triggered the run).
-          # Fetching by raw SHA can race/fail ("couldn't find remote ref")
-          # for a just-pushed tag, which killed the v0.1.0 attempt.
-          ref: ${{ github.ref }}
+      - name: Checkout (manual clone - SHA-256 repo safe)
+        shell: bash
+        run: |
+          # NOTE: actions/checkout inits a SHA-1 repo locally, which fails
+          # against this SHA-256 repo ("mismatched algorithms: client sha1;
+          # server sha256"). A plain git clone negotiates the object
+          # format from the server and works. $GITHUB_REF_NAME is the
+          # branch (push/dispatch) or tag (tag push) that triggered us.
+          set -euo pipefail
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" .
+          git rev-parse --short HEAD
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
