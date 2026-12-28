@@ -83,7 +83,7 @@ jobs:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # Fetch by ref name (branch or tag that triggered the run).
           # Fetching by raw SHA can race/fail ("couldn't find remote ref")
