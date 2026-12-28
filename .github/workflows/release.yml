@@ -71,12 +71,12 @@ jobs:
           - name: linux-x64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - name: macos-arm64
+          # One macOS job builds BOTH architectures sequentially:
+          # a second macOS matrix leg can starve in the runner queue
+          # and get cancelled before it ever starts.
+          - name: macos
             os: macos-latest
             target: aarch64-apple-darwin
-          - name: macos-x64
-            os: macos-latest
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     env:
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -181,23 +181,29 @@ jobs:
           ls -lh dist
 
       # ---------------- macOS: .app -> DMG + portable ZIP ----------------
-      - name: Build macOS app bundle
+      - name: Build macOS packages for arm64 and x64
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          set -euo pipefail
           chmod +x packaging/macos/build-app.sh packaging/macos/build-dmg.sh
-          BIN_DIR="target/${{ matrix.target }}/release" \
-          DIST_DIR="dist" VERSION="$RELEASE_VERSION" \
-            ./packaging/macos/build-app.sh
-
-      - name: Package macOS DMG and portable ZIP
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          DIST_DIR="dist" TAG="$RELEASE_TAG" ARCH_LABEL="${{ matrix.name }}" \
-            ./packaging/macos/build-dmg.sh
-          ditto -c -k --keepParent "dist/TJCleaner.app" \
-            "dist/TJCleaner-$RELEASE_TAG-${{ matrix.name }}-portable.zip"
+          # Intel binaries are cross-built on this Apple Silicon runner
+          # (the arm64 binaries were built by the generic Build step).
+          rustup target add x86_64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin -p tjcleaner-cli -p tjcleaner-gui
+          mkdir -p dist
+          for cfg in "aarch64-apple-darwin macos-arm64" "x86_64-apple-darwin macos-x64"; do
+            set -- $cfg; T="$1"; L="$2"
+            echo "=== packaging $L ($T) ==="
+            BIN_DIR="target/$T/release" DIST_DIR="dist-stage-$L" VERSION="$RELEASE_VERSION" \
+              ./packaging/macos/build-app.sh
+            DIST_DIR="dist-stage-$L" TAG="$RELEASE_TAG" ARCH_LABEL="$L" \
+              ./packaging/macos/build-dmg.sh
+            mv "dist-stage-$L/TJCleaner-$RELEASE_TAG-$L.dmg" dist/
+            ditto -c -k --keepParent "dist-stage-$L/TJCleaner.app" \
+              "dist/TJCleaner-$RELEASE_TAG-$L-portable.zip"
+            rm -rf "dist-stage-$L"
+          done
           ls -lh dist
 
       - name: Upload platform packages
