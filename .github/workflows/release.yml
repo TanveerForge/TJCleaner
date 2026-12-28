@@ -84,6 +84,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Fetch by ref name (branch or tag that triggered the run).
+          # Fetching by raw SHA can race/fail ("couldn't find remote ref")
+          # for a just-pushed tag, which killed the v0.1.0 attempt.
+          ref: ${{ github.ref }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
