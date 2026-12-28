@@ -1,0 +1,229 @@
+# TJCleaner release pipeline
+# ---------------------------
+# Builds TJCleaner for Windows, Linux and macOS (GUI + CLI), packages
+# each platform as an installable "software" package AND a portable
+# archive, then publishes everything to a GitHub Release with checksums.
+#
+#   Windows : TJCleaner-<tag>-windows-x64-setup.exe          (Inno Setup installer)
+#             TJCleaner-<tag>-windows-x64-portable.zip       (run-from-folder)
+#   Linux   : TJCleaner-<tag>-linux-x64.deb                  (dpkg -i)
+#             TJCleaner-<tag>-linux-x64-portable.tar.gz      (extract & run)
+#   macOS   : TJCleaner-<tag>-macos-arm64.dmg  /  -macos-x64.dmg
+#             TJCleaner-<tag>-macos-arm64-portable.zip / -macos-x64-portable.zip
+#
+# How to cut a release:
+#   1. Bump `version` in the workspace Cargo.toml (and only there).
+#   2. git tag v0.1.0 && git push origin v0.1.0
+#   -- or --
+#   Actions tab -> "Release TJCleaner" -> Run workflow -> enter the tag.
+#
+# NOTE: macOS unsigned/ad-hoc builds will trigger Gatekeeper warnings on
+# other machines ("right-click -> Open" once). Windows builds are not
+# Authenticode-signed. Add certificates to CI secrets for signed builds.
+
+name: Release TJCleaner
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG (version $VERSION)"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux GUI dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libwayland-dev libxkbcommon-dev libegl-dev dpkg-dev
+
+      - name: Build TJCleaner (CLI + GUI)
+        shell: bash
+        run: cargo build --release --locked --target "${{ matrix.target }}" -p tjcleaner-cli -p tjcleaner-gui
+
+      # ---------------- Windows: portable ZIP ----------------
+      - name: Stage Windows portable build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $binDir = "target/${{ matrix.target }}/release"
+          $stage = "dist/TJCleaner-portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "$binDir/tjcleaner.exe" "$stage/"
+          Copy-Item "$binDir/tjcleaner-gui.exe" "$stage/"
+          Copy-Item README.md, LICENSE "$stage/"
+          Copy-Item packaging/PORTABLE.txt "$stage/"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "$stage/*" `
+            -DestinationPath "dist/TJCleaner-$env:RELEASE_TAG-windows-x64-portable.zip" -Force
+          Remove-Item -Recurse -Force $stage
+          Get-ChildItem dist
+
+      # ---------------- Windows: installer (Inno Setup) ----------------
+      - name: Install Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($iscc) {
+            $isccPath = $iscc.Source
+          } else {
+            $candidates = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe",
+              "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+            )
+            $isccPath = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $isccPath) { throw "ISCC.exe not found after installing Inno Setup" }
+          $srcDir = Join-Path $PWD "target/${{ matrix.target }}/release"
+          $outDir = Join-Path $PWD "dist"
+          & $isccPath "/DSrcDir=$srcDir" "/DAppVersion=$env:RELEASE_VERSION" `
+            "/O$outDir" "/FTJCleaner-$env:RELEASE_TAG-windows-x64-setup" `
+            "packaging/windows/TJCleaner.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed ($LASTEXITCODE)" }
+          Get-ChildItem dist
+
+      # ---------------- Linux: .deb + portable tarball ----------------
+      - name: Build Linux packages (.deb + portable)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x packaging/linux/build-deb.sh packaging/linux/build-portable.sh
+          BIN_DIR="target/${{ matrix.target }}/release" \
+          DIST_DIR="dist" VERSION="$RELEASE_VERSION" TAG="$RELEASE_TAG" \
+          ARCH_LABEL="x64" DEB_ARCH="amd64" \
+            ./packaging/linux/build-deb.sh
+          BIN_DIR="target/${{ matrix.target }}/release" \
+          DIST_DIR="dist" TAG="$RELEASE_TAG" ARCH_LABEL="x64" \
+            ./packaging/linux/build-portable.sh
+          ls -lh dist
+
+      # ---------------- macOS: .app -> DMG + portable ZIP ----------------
+      - name: Build macOS app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          chmod +x packaging/macos/build-app.sh packaging/macos/build-dmg.sh
+          BIN_DIR="target/${{ matrix.target }}/release" \
+          DIST_DIR="dist" VERSION="$RELEASE_VERSION" \
+            ./packaging/macos/build-app.sh
+
+      - name: Package macOS DMG and portable ZIP
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          DIST_DIR="dist" TAG="$RELEASE_TAG" ARCH_LABEL="${{ matrix.name }}" \
+            ./packaging/macos/build-dmg.sh
+          ditto -c -k --keepParent "dist/TJCleaner.app" \
+            "dist/TJCleaner-$RELEASE_TAG-${{ matrix.name }}-portable.zip"
+          ls -lh dist
+
+      - name: Upload platform packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: TJCleaner-${{ matrix.name }}-${{ needs.prepare.outputs.tag }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd dist
+          ls -lh
+          sha256sum TJCleaner-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release with all TJCleaner packages
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: TJCleaner ${{ needs.prepare.outputs.tag }}
+          draft: false
+          prerelease: ${{ contains(needs.prepare.outputs.tag, '-') }}
+          generate_release_notes: true
+          files: |
+            dist/*

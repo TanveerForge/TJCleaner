@@ -1,0 +1,18 @@
+[package]
+name = "tjcleaner-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "TJCleaner command line front-end (mirrors every Glary Utilities module)"
+
+[[bin]]
+name = "tjcleaner"
+path = "src/main.rs"
+
+[dependencies]
+tjcleaner-core = { path = "../core" }
+clap = { version = "4.5", features = ["derive", "env"] }
+anyhow = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

@@ -1,0 +1,20 @@
+[package]
+name = "tjcleaner-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Desktop GUI for TJCleaner (egui/eframe, pure Rust, Windows/macOS/Linux)"
+
+[[bin]]
+name = "tjcleaner-gui"
+path = "src/main.rs"
+
+[dependencies]
+tjcleaner-core = { path = "../core" }
+# glow renderer only (no wgpu/accesskit): much smaller/faster build,
+# fully sufficient for a utility window. Re-enable "wgpu"/"accesskit"
+# features here if you want GPU rendering / screen-reader support.
+eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = "0.29"
+anyhow = "1.0"

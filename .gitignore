@@ -1,0 +1,6 @@
+/target
+*.tjcenc
+*.bak
+tjcleaner-backup*
+
+/dist/

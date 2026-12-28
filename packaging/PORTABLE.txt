@@ -1,0 +1,17 @@
+TJCleaner — portable build
+===========================
+
+No installation needed. Run the GUI from this folder:
+
+  Windows : tjcleaner-gui.exe            (double-click)
+  macOS   : open "TJCleaner.app"         (the .app bundle in this archive)
+  Linux   : ./tjcleaner-gui
+
+The command-line tool (tjcleaner / TJCleaner-CLI) is in the same folder
+for scripting:  ./tjcleaner oneclick --help
+
+Uninstall = delete this folder. No registry entries, services or
+background processes are installed by the portable build.
+Notes/logs/backups may be written to standard per-user locations
+(e.g. registry backups by the Registry Cleaner go to
+~/tjcleaner-backup-<timestamp> on request).

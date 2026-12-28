@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TJCleaner
+GenericName=PC Cleaner and Optimizer
+Comment=1-Click maintenance: junk cleaner, registry/startup managers, privacy eraser, disk tools
+Exec=__TJ_DIR__/tjcleaner-gui %U
+Icon=tjcleaner
+Terminal=false
+StartupNotify=true
+Categories=System;Utility;
+Keywords=cleaner;optimize;privacy;maintenance;duplicate;disk;
