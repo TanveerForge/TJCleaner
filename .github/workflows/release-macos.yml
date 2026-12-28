@@ -1,0 +1,92 @@
+# TJCleaner — macOS packages on demand
+# ------------------------------------
+# Builds TJCleaner for BOTH macOS architectures (Apple Silicon arm64 and
+# Intel x64, cross-built in one job) and uploads the DMGs + portable ZIPs
+# to an existing GitHub Release.
+#
+# Why separate? macOS runners are scarce: a macOS leg can sit in the
+# queue and be cancelled after ~15 minutes. The main release workflow
+# (release.yml) no longer blocks the Windows/Linux release on macOS —
+# if the macOS packages are missing from a release, run this workflow
+# manually: Actions -> "Release macOS packages" -> Run workflow ->
+# tag = v0.1.0 (the release must already exist; it is created with only
+# the macOS assets if it does not).
+
+name: Release macOS packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to add macOS packages to (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: Build macOS packages (arm64 + x64)
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      RELEASE_VERSION: ${{ inputs.tag }}
+    steps:
+      - name: Checkout (manual clone - SHA-256 repo safe)
+        shell: bash
+        run: |
+          # actions/checkout fails on SHA-256 repos (init+fetch mismatch);
+          # a plain clone negotiates the object format from the server.
+          set -euo pipefail
+          git clone --depth 1 --branch "$RELEASE_TAG" \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" . || \
+          git clone --depth 1 \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" .
+          git rev-parse --short HEAD
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ inputs.tag }}
+
+      - name: Build TJCleaner for arm64 and x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target aarch64-apple-darwin -p tjcleaner-cli -p tjcleaner-gui
+          cargo build --release --locked --target x86_64-apple-darwin -p tjcleaner-cli -p tjcleaner-gui
+
+      - name: Package macOS DMG and portable ZIP (both architectures)
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x packaging/macos/build-app.sh packaging/macos/build-dmg.sh
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p dist
+          for cfg in "aarch64-apple-darwin macos-arm64" "x86_64-apple-darwin macos-x64"; do
+            set -- $cfg; T="$1"; L="$2"
+            echo "=== packaging $L ($T) ==="
+            BIN_DIR="target/$T/release" DIST_DIR="dist-stage-$L" VERSION="$VERSION" \
+              ./packaging/macos/build-app.sh
+            DIST_DIR="dist-stage-$L" TAG="$RELEASE_TAG" ARCH_LABEL="$L" \
+              ./packaging/macos/build-dmg.sh
+            mv "dist-stage-$L/TJCleaner-$RELEASE_TAG-$L.dmg" dist/
+            ditto -c -k --keepParent "dist-stage-$L/TJCleaner.app" \
+              "dist/TJCleaner-$RELEASE_TAG-$L-portable.zip"
+            rm -rf "dist-stage-$L"
+          done
+          ls -lh dist
+
+      - name: Add macOS packages to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: TJCleaner ${{ inputs.tag }}
+          files: |
+            dist/*

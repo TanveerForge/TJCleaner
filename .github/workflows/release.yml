@@ -217,6 +217,12 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [prepare, build]
+    # macOS runners can starve in the queue and get cancelled after ~15
+    # min. Don't let that block the Windows/Linux release: publish with
+    # whatever built, as long as the essential packages are present
+    # (verified below). Re-run release-macos.yml manually for macOS
+    # packages afterwards if they are missing.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Download all platform packages
@@ -224,6 +230,24 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Verify essential Windows/Linux packages exist
+        shell: bash
+        run: |
+          ls -lh dist
+          shopt -s nullglob
+          win=(dist/TJCleaner-*-windows-x64-setup.exe)
+          lin=(dist/TJCleaner-*-linux-x64.deb)
+          mac=(dist/TJCleaner-*-macos-*)
+          if [ ${#win[@]} -eq 0 ] || [ ${#lin[@]} -eq 0 ]; then
+            echo "::error::Essential Windows/Linux packages missing - refusing to publish an incomplete release"
+            exit 1
+          fi
+          if [ ${#mac[@]} -eq 0 ]; then
+            echo "::warning::No macOS packages in this release (runner unavailable). Run the 'Release macOS packages' workflow manually with this tag to add them."
+          else
+            echo "macOS packages: ${mac[*]}"
+          fi
 
       - name: Generate checksums
         shell: bash
