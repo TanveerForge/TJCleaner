@@ -168,10 +168,10 @@ pub fn uninstall_program(name: &str) -> Result<String> {
         if program.uninstall_string.trim().is_empty() {
             return Err(anyhow!("'{}' has no uninstall string", program.name));
         }
-        let status = std::process::Command::new("cmd")
-            .args(["/C", &program.uninstall_string])
-            .status()
-            .context("launching uninstaller")?;
+        let mut uninstall_cmd = std::process::Command::new("cmd");
+        uninstall_cmd.args(["/C", &program.uninstall_string]);
+        crate::system_info::hide_console_window(&mut uninstall_cmd);
+        let status = uninstall_cmd.status().context("launching uninstaller")?;
         return Ok(format!(
             "Uninstaller for '{}' exited with {:?}",
             program.name, status.code()

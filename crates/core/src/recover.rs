@@ -21,6 +21,7 @@ pub struct DeletedItem {
     pub source: String,
 }
 
+#[allow(unreachable_code)] // windows/linux/macos branches all return; fallback covers other platforms
 pub fn scan_deleted() -> Vec<DeletedItem> {
     #[cfg(target_os = "linux")]
     {

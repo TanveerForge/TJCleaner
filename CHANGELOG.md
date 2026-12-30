@@ -1,5 +1,25 @@
 # TJCleaner Changelog
 
+## v0.2.1 — "it actually opens on Windows"
+
+Fixes for the Windows portable build failing to launch at all:
+
+- **Static CRT linking** (`+crt-static` for the MSVC target): the .exe
+  files no longer need the Visual C++ Redistributable installed — on a
+  clean Windows machine v0.2.0's GUI simply failed to start.
+- **Crash visibility**: the GUI is now a proper windowed-subsystem app
+  (no console flash). Fatal startup errors write to
+  `%TEMP%\tjcleaner-gui-error.log` and show a message box instead of
+  vanishing; panics are logged the same way.
+- **Guarded startup**: each boot-time data load (system info, memory,
+  startup list, schedule) is panic-isolated — one platform-specific
+  failure degrades that panel, never prevents launch.
+- Spawned console tools (winget, schtasks, taskkill...) no longer flash
+  console windows behind the GUI (`CREATE_NO_WINDOW`).
+- Portable ZIP + installer now include `Launch TJCleaner GUI.bat` so
+  there's no ambiguity with the CLI `tjcleaner.exe`.
+- Inno Setup metadata URLs pointed at the wrong GitHub repo — fixed.
+
 ## v0.2.0 — "proper UI, all modules"
 
 ### GUI (complete rebuild)

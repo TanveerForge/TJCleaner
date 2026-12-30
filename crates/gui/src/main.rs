@@ -12,6 +12,10 @@
 //! The engine lives in `tjcleaner-core`; scans run synchronously
 //! (the core API is thread-safe, so backgrounding is a drop-in later).
 
+// No console window for the GUI on Windows (it is a windowed app, not a
+// CLI). Startup failures are still visible: see report_fatal below.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -2037,10 +2041,28 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.booted {
             self.booted = true;
-            self.sys_info = Some(system_info::collect());
-            self.mem_snap = Some(memory::status());
-            self.startup_items = startup::list_startup();
-            self.sched_status = Some(scheduler::status());
+            // Each loader is panic-guarded: a platform-specific failure in
+            // one core call degrades that panel instead of killing the app
+            // before the window ever appears.
+            let sys = guard("system info", system_info::collect);
+            let mem = guard("memory status", memory::status);
+            let startup = guard("startup list", startup::list_startup);
+            let sched = guard("schedule status", scheduler::status);
+            match sys {
+                Some(v) => self.sys_info = Some(v),
+                None => self.log("Warning: system information failed to load — see tjcleaner-gui-error.log in your temp folder."),
+            }
+            match mem {
+                Some(v) => self.mem_snap = Some(v),
+                None => self.log("Warning: memory status failed to load — see tjcleaner-gui-error.log."),
+            }
+            match startup {
+                Some(v) => self.startup_items = v,
+                None => self.log("Warning: startup list failed to load — open Startup Manager and press Refresh."),
+            }
+            if let Some(v) = sched {
+                self.sched_status = Some(v);
+            }
         }
 
         // Header
@@ -2226,7 +2248,80 @@ impl eframe::App for App {
     }
 }
 
+// ---------------------------------------------------------- crash surface
+// With the Windows subsystem there is no console to print errors to, so
+// failures are written to %TEMP%\tjcleaner-gui-error.log and (for fatal
+// startup errors) shown in a message box — never a silent no-op launch.
+
+fn fatal_log_path() -> PathBuf {
+    std::env::temp_dir().join("tjcleaner-gui-error.log")
+}
+
+fn write_fatal_log(msg: &str) {
+    use std::io::Write;
+    let line = format!("pid={} {}\n", std::process::id(), msg.replace('\n', " | "));
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(fatal_log_path())
+    {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
+#[cfg(windows)]
+fn show_error_box(msg: &str) {
+    extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            utype: u32,
+        ) -> i32;
+    }
+    let text: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+    let caption: Vec<u16> = "TJCleaner".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10);
+    }
+}
+
+#[cfg(not(windows))]
+fn show_error_box(msg: &str) {
+    eprintln!("{}", msg);
+}
+
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            s.to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_default();
+        write_fatal_log(&format!("PANIC at {}: {}", loc, payload));
+    }));
+}
+
+/// Run one startup loader under catch_unwind so a platform-specific panic
+/// in the core degrades one panel instead of preventing launch entirely.
+fn guard<T, F: FnOnce() -> T>(label: &str, f: F) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(v) => Some(v),
+        Err(_) => {
+            write_fatal_log(&format!("recovered startup failure in: {}", label));
+            None
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    install_panic_hook();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1300.0, 820.0])
@@ -2234,9 +2329,20 @@ fn main() -> eframe::Result<()> {
             .with_title("TJCleaner"),
         ..Default::default()
     };
-    eframe::run_native(
+    match eframe::run_native(
         "TJCleaner",
         options,
         Box::new(|_cc| Ok(Box::new(App::default()))),
-    )
+    ) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            write_fatal_log(&format!("STARTUP FAILED: {:?}", e));
+            show_error_box(&format!(
+                "TJCleaner could not start.\n\n{:?}\n\nDetails were written to:\n{}",
+                e,
+                fatal_log_path().display()
+            ));
+            Err(e)
+        }
+    }
 }

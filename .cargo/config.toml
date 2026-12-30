@@ -1,0 +1,7 @@
+# Windows MSVC: link the C runtime statically so shipped .exe files do
+# NOT depend on the Visual C++ Redistributable (vcruntime140.dll etc.)
+# being installed on the user's machine. Without this, a clean Windows
+# install silently fails to launch the GUI. Slightly larger binaries,
+# zero runtime prerequisites.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

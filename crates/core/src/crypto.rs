@@ -12,6 +12,7 @@
 use anyhow::{anyhow, Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs;
+#[cfg(unix)]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 

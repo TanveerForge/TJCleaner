@@ -14,6 +14,13 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 use std::process::Stdio;
 
+#[cfg(windows)]
+fn quiet_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    crate::system_info::hide_console_window(&mut cmd);
+    cmd
+}
+
 pub const TASK_NAME: &str = "TJCleanerWeekly";
 pub const MARKER: &str = "TJCleaner weekly maintenance";
 
@@ -64,7 +71,7 @@ pub fn status() -> ScheduleStatus {
     let plan = plan_install(&exe_path());
     #[cfg(windows)]
     {
-        let ok = Command::new("schtasks")
+        let ok = quiet_command("schtasks")
             .args(["/Query", "/TN", TASK_NAME])
             .output()
             .map(|o| o.status.success())
@@ -114,7 +121,7 @@ pub fn install() -> Result<String> {
     #[cfg(windows)]
     {
         let tr = format!("\"{}\" oneclick --yes", exe);
-        let status = Command::new("schtasks")
+        let status = quiet_command("schtasks")
             .args(["/Create", "/SC", "WEEKLY", "/D", "MON", "/TN", TASK_NAME, "/TR", &tr, "/F"])
             .status()?;
         if status.success() {
@@ -156,7 +163,7 @@ pub fn install() -> Result<String> {
 pub fn remove() -> Result<String> {
     #[cfg(windows)]
     {
-        let status = Command::new("schtasks")
+        let status = quiet_command("schtasks")
             .args(["/Delete", "/TN", TASK_NAME, "/F"])
             .status()?;
         if status.success() {

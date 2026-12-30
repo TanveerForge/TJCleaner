@@ -23,9 +23,9 @@ AppId={{CFF4F93E-DE83-4307-B861-D8A3C7A1E74D}
 AppName={#MyAppName}
 AppVersion={#AppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=https://github.com/tjcleaner/tjcleaner
-AppSupportURL=https://github.com/tjcleaner/tjcleaner/issues
-AppUpdatesURL=https://github.com/tjcleaner/tjcleaner/releases
+AppPublisherURL=https://github.com/TanveerForge/TJCleaner
+AppSupportURL=https://github.com/TanveerForge/TJCleaner/issues
+AppUpdatesURL=https://github.com/TanveerForge/TJCleaner/releases
 DefaultDirName={autopf}\TJCleaner
 DefaultGroupName=TJCleaner
 DisableProgramGroupPage=yes
@@ -52,6 +52,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#SrcDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcDir}\tjcleaner.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "launch-gui.bat"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion isreadme
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

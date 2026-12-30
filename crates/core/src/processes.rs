@@ -175,6 +175,7 @@ pub fn kill_process(pid: u32, force: bool) -> Result<String> {
     #[cfg(windows)]
     {
         let mut cmd = std::process::Command::new("taskkill");
+        crate::system_info::hide_console_window(&mut cmd);
         cmd.args(["/PID", &pid.to_string()]);
         if force {
             cmd.arg("/F");

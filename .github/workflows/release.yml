@@ -129,6 +129,7 @@ jobs:
           Copy-Item "$binDir/tjcleaner-gui.exe" "$stage/"
           Copy-Item README.md, LICENSE "$stage/"
           Copy-Item packaging/PORTABLE.txt "$stage/"
+          Copy-Item packaging/windows/launch-gui.bat "$stage/Launch TJCleaner GUI.bat"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "$stage/*" `
             -DestinationPath "dist/TJCleaner-$env:RELEASE_TAG-windows-x64-portable.zip" -Force

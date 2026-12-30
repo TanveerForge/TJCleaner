@@ -144,8 +144,27 @@ fn cpu_model() -> String {
     "unknown CPU".to_string()
 }
 
+/// On Windows, spawned console tools (winget, driverquery, schtasks...)
+/// would otherwise flash a console window behind the GUI (or, from a
+/// GUI-subsystem app, allocate one). CREATE_NO_WINDOW suppresses that.
+pub(crate) fn hide_console_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
 pub fn run_capture(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let mut cmd = Command::new(program);
+    cmd.args(args);
+    hide_console_window(&mut cmd);
+    let output = cmd.output().ok()?;
     if output.status.success() {
         Some(String::from_utf8_lossy(&output.stdout).to_string())
     } else {
