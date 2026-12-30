@@ -9,6 +9,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct ContextMenuItem {
     pub scope: String,
+    /// Registry subkey under HKCR (Windows) — needed to toggle the verb.
+    pub scope_subkey: String,
     pub verb: String,
     pub command: String,
     pub disabled: bool,
@@ -57,6 +59,7 @@ fn windows_list() -> ContextMenuReport {
                 .unwrap_or_default();
             items.push(ContextMenuItem {
                 scope: label.to_string(),
+                scope_subkey: sub.to_string(),
                 verb: verb.clone(),
                 command: cmd,
                 disabled,

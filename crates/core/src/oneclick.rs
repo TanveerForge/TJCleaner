@@ -103,16 +103,19 @@ pub fn run_oneclick_scan() -> OneClickReport {
     });
 
     // Health score — documented, deliberately boring formula:
-    //   junk     : -8 points per GB, capped at 25
+    //   junk     : -1 point per 50 MB, capped at 25 (500 MB = -10)
     //   registry : -0.2 per issue, capped at 20
     //   shortcuts: -0.5 per issue, capped at 15
-    //   privacy  : -5 points per GB, capped at 10
+    //   privacy  : -1 point per 100 MB, capped at 10
     //   startup  : -1 per enabled item beyond 5, capped at 15
     let mut score: f64 = 100.0;
-    score -= ((junk.total_bytes as f64 / 1e9) * 8.0).min(25.0);
+    score -= ((junk.total_bytes as f64 / 50_000_000.0)).min(25.0);
+    if junk.total_items > 50 {
+        score -= 1.0; // sheer item count is clutter even when each file is tiny
+    }
     score -= (registry.issues.len() as f64 * 0.2).min(20.0);
     score -= (shortcuts.issues.len() as f64 * 0.5).min(15.0);
-    score -= ((privacy.total_bytes as f64 / 1e9) * 5.0).min(10.0);
+    score -= ((privacy.total_bytes as f64 / 100_000_000.0)).min(10.0);
     if enabled_startup > 5 {
         score -= ((enabled_startup - 5) as f64).min(15.0);
     }

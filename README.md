@@ -29,11 +29,16 @@ from scratch. **Not affiliated with Glarysoft.**
 | Empty Folders Finder | `disk empty` | ✅ |
 | Disk Repair | `disk check` — capacity + walk anomalies, points at `chkdsk`/`fsck` | ✅ (honest: no fake "repair") |
 | File Shredder | `shred --yes` — multi-pass overwrite + random rename + unlink | ✅ (SSD caveat documented) |
-| File Encryptor | `encrypt` — password-based `TJCLEAN1` files | ✅ study-grade scheme, documented |
+| File Encryptor | `encrypt` — password-based `.tjcenc` files (v2 detects wrong passwords) | ✅ study-grade scheme, documented |
 | Process Manager | `processes list/kill` | ✅ native per-OS, no heavy deps |
-| Context Menu Manager | `context-menu` (list; toggle via CLI engine API) | ✅ Windows; n/a elsewhere |
+| Context Menu Manager | `context-menu` list + enable/disable toggles | ✅ Windows; n/a elsewhere |
 | System Information | `sys-info` | ✅ pure-std per-OS readers |
-| File Undelete / Registry Defrag / Drivers Manager / Software Update / Malware Hunter | — | 🚧 roadmap, see docs (these need filesystem-driver, boot-time, driver-store or signature-DB machinery that must not be faked) |
+| Drivers Manager | `drivers` — read-only loaded-driver inventory (`driverquery` / `/proc/modules` / `kextstat`) | ✅ v0.2 |
+| Software Update | `updates` — available updates from the OS package tool (winget / apt / dnf / pacman / softwareupdate) | ✅ v0.2, read-only listing |
+| System Restore | `restore` — restore points / Timeshift snapshots / APFS snapshots, read-only | ✅ v0.2 |
+| File Undelete | `recover` — restore/purge items still in Trash / Recycle Bin (original paths, no-overwrite) | ✅ v0.2 (deep disk carving deliberately not faked) |
+| Scheduled Maintenance | `schedule install/status/remove` — weekly `oneclick --yes` via Task Scheduler / crontab / LaunchAgent | ✅ v0.2 (free; a paid "Pro" feature elsewhere) |
+| Registry Defrag / Malware Hunter | — | 🚧 roadmap, see docs (boot-time hive compaction / AV signature engine — must not be faked) |
 
 ## Safety model (same philosophy as the original)
 

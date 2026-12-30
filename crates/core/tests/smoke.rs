@@ -86,6 +86,7 @@ fn shredder_removes_file() {
     write(&f, b"top secret contents");
     let rep = shred_path(&f, 3).unwrap();
     assert_eq!(rep.files_shredded, 1);
+    assert_eq!(rep.total_bytes, 19, "single-file shred must report real size");
     assert!(!f.exists());
 }
 
@@ -107,7 +108,12 @@ fn encrypt_roundtrip() {
     fs::remove_file(&f).unwrap();
     let dec = decrypt_file(&enc, "correct horse battery").unwrap();
     assert_eq!(fs::read(&dec).unwrap(), b"meet at noon");
-    assert!(decrypt_file(&enc, "wrong password").is_ok(), "stream cipher decrypts to garbage with wrong key (no auth tag) — documented limitation");
+    // v2 check value: wrong password must FAIL and write nothing.
+    // (remove the correctly-decrypted output first so we can prove the
+    // failed attempt does not recreate it)
+    fs::remove_file(&dec).unwrap();
+    assert!(decrypt_file(&enc, "wrong password").is_err(), "wrong password must be detected via check value");
+    assert!(!f.exists(), "failed decrypt must not write output");
 }
 
 #[test]

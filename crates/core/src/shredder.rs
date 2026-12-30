@@ -35,9 +35,10 @@ pub fn shred_path(path: &Path, passes: u32) -> Result<ShredReport> {
     };
 
     if path.is_file() || path.is_symlink() {
+        let size = file_size(path); // record BEFORE overwriting/unlinking
         shred_file(path, passes)?;
         report.files_shredded += 1;
-        report.total_bytes += 0; // size recorded before shred by caller context
+        report.total_bytes = size;
         report.paths.push(path.to_path_buf());
         return Ok(report);
     }

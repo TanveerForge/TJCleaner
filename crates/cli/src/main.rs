@@ -7,6 +7,11 @@ use clap::{Parser, Subcommand, ValueEnum};
 use tjcleaner_core::context_menu;
 use tjcleaner_core::crypto;
 use tjcleaner_core::disk;
+use tjcleaner_core::drivers;
+use tjcleaner_core::recover;
+use tjcleaner_core::restore;
+use tjcleaner_core::scheduler;
+use tjcleaner_core::updates;
 use tjcleaner_core::duplicates::{self, KeepStrategy};
 use tjcleaner_core::junk;
 use tjcleaner_core::memory;
@@ -164,6 +169,38 @@ enum Command {
         json: bool,
     },
 
+    /// Drivers Manager (read-only inventory)
+    Drivers {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Software Update checker (read-only list)
+    #[command(name = "updates", aliases = ["update-check"])]
+    Updates {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// System Restore points (read-only list)
+    #[command(name = "restore", aliases = ["restore-points"])]
+    Restore {
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// File Undelete: restore items from Trash / Recycle Bin
+    Recover {
+        #[command(subcommand)]
+        action: RecoverAction,
+    },
+
+    /// Schedule weekly 1-Click Maintenance
+    Schedule {
+        #[command(subcommand)]
+        action: ScheduleAction,
+    },
+
     /// System Information
     #[command(name = "sys-info", aliases = ["sysinfo"])]
     SysInfo {
@@ -263,6 +300,53 @@ enum ProcessAction {
     },
 }
 
+#[derive(Subcommand)]
+enum RecoverAction {
+    /// List deleted items still in Trash / Recycle Bin
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore an item (by index from `list`, or all with --all). Dry-run unless --yes.
+    Restore {
+        /// Index from `recover list` (0-based)
+        index: Option<usize>,
+        #[arg(long)]
+        all: bool,
+        /// Restore into this folder instead of original locations
+        #[arg(long)]
+        dest: Option<PathBuf>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Permanently delete trashed items. Dry-run unless --yes.
+    Purge {
+        /// Index from `recover list` (0-based)
+        index: Option<usize>,
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ScheduleAction {
+    /// Show current schedule status
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install weekly maintenance task
+    Install,
+    /// Remove weekly maintenance task
+    Remove,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Keep {
     Newest,
@@ -322,6 +406,11 @@ fn main() -> Result<()> {
         Command::Processes { action } => cmd_processes(action),
         Command::ContextMenu { json } => cmd_context_menu(json),
         Command::SysInfo { json } => cmd_sysinfo(json),
+        Command::Drivers { json } => cmd_drivers(json),
+        Command::Updates { json } => cmd_updates(json),
+        Command::Restore { json } => cmd_restore(json),
+        Command::Recover { action } => cmd_recover(action),
+        Command::Schedule { action } => cmd_schedule(action),
     }
 }
 
@@ -725,11 +814,8 @@ fn cmd_shred(paths: Vec<PathBuf>, passes: u32, yes: bool, json: bool) -> Result<
 }
 
 fn cmd_encrypt(path: PathBuf, decrypt: bool, password: Option<String>) -> Result<()> {
-    // $TJCLEANER_PASSWORD is primary (clap env); fall back to the pre-rename
-    // $SPARK_CLEAN_PASSWORD so existing user scripts keep working.
     let password = password
         .filter(|p| !p.is_empty())
-        .or_else(|| std::env::var("SPARK_CLEAN_PASSWORD").ok().filter(|p| !p.is_empty()))
         .context("password required: use --password or $TJCLEANER_PASSWORD")?;
     if decrypt {
         let out = crypto::decrypt_file(&path, &password)?;
@@ -824,4 +910,141 @@ fn cmd_sysinfo(json: bool) -> Result<()> {
     );
     println!("  Uptime:    {}s", info.uptime_secs);
     Ok(())
+}
+
+fn cmd_drivers(json: bool) -> Result<()> {
+    let list = drivers::list_drivers();
+    if json {
+        print_json(&list);
+        return Ok(());
+    }
+    println!("Drivers ({} loaded)", list.len());
+    for d in &list {
+        let ver = if d.version.is_empty() { "-".to_string() } else { d.version.clone() };
+        println!("  {:<32} {:<18} {:<10} {}", d.name, ver, d.state, d.provider);
+    }
+    if list.is_empty() {
+        println!("  (none listed — tool unavailable on this platform)");
+    }
+    Ok(())
+}
+
+fn cmd_updates(json: bool) -> Result<()> {
+    let report = updates::list_updates();
+    if json {
+        print_json(&report);
+        return Ok(());
+    }
+    println!("Software updates ({})", report.note);
+    if report.updates.is_empty() {
+        println!("  Everything is up to date (or no checker available).");
+    }
+    for u in &report.updates {
+        println!(
+            "  {:<28} {} -> {}",
+            u.name,
+            if u.current_version.is_empty() { "-".to_string() } else { u.current_version.clone() },
+            u.available_version
+        );
+    }
+    Ok(())
+}
+
+fn cmd_restore(json: bool) -> Result<()> {
+    let report = restore::list_restore_points();
+    if json {
+        print_json(&report);
+        return Ok(());
+    }
+    println!("Restore points ({})", report.note);
+    if report.points.is_empty() {
+        println!("  No restore points found.");
+    }
+    for pt in &report.points {
+        println!("  {}  {}  {}", pt.created, pt.id, pt.description);
+    }
+    Ok(())
+}
+
+fn select_recovered(items: &[recover::DeletedItem], index: Option<usize>, all: bool) -> Result<Vec<recover::DeletedItem>> {
+    if all {
+        return Ok(items.to_vec());
+    }
+    let idx = index.context("specify an index (see `recover list`) or --all")?;
+    items
+        .get(idx)
+        .map(|i| vec![i.clone()])
+        .ok_or_else(|| anyhow::anyhow!("index {} out of range ({} item(s) in trash)", idx, items.len()))
+}
+
+fn cmd_recover(action: RecoverAction) -> Result<()> {
+    match action {
+        RecoverAction::List { json } => {
+            let items = recover::scan_deleted();
+            if json {
+                print_json(&items);
+                return Ok(());
+            }
+            println!("Deleted items still recoverable ({}):", items.len());
+            for (i, it) in items.iter().enumerate() {
+                println!(
+                    "  [{}] {:>10}  deleted {}  {}",
+                    i,
+                    format_bytes(it.size),
+                    if it.deleted_at.is_empty() { "-".to_string() } else { it.deleted_at.clone() },
+                    it.original_path.display()
+                );
+            }
+            if items.is_empty() {
+                println!("  Trash / Recycle Bin is empty — nothing to recover.");
+            }
+            Ok(())
+        }
+        RecoverAction::Restore { index, all, dest, yes, json } => {
+            let items = recover::scan_deleted();
+            let selected = select_recovered(&items, index, all)?;
+            let rep = recover::restore_items(&selected, !yes, dest.as_deref());
+            if json {
+                print_json(&rep);
+            } else {
+                print_clean("Restore", &rep);
+            }
+            Ok(())
+        }
+        RecoverAction::Purge { index, all, yes, json } => {
+            let items = recover::scan_deleted();
+            let selected = select_recovered(&items, index, all)?;
+            let rep = recover::permanently_delete(&selected, !yes);
+            if json {
+                print_json(&rep);
+            } else {
+                print_clean("Purge", &rep);
+            }
+            Ok(())
+        }
+    }
+}
+
+fn cmd_schedule(action: ScheduleAction) -> Result<()> {
+    match action {
+        ScheduleAction::Status { json } => {
+            let s = scheduler::status();
+            if json {
+                print_json(&s);
+                return Ok(());
+            }
+            println!("Scheduled maintenance: {}", if s.installed { "INSTALLED" } else { "not installed" });
+            println!("  {}", s.detail);
+            println!("  Plan: {}", s.plan.join(" ; "));
+            Ok(())
+        }
+        ScheduleAction::Install => {
+            println!("{}", scheduler::install()?);
+            Ok(())
+        }
+        ScheduleAction::Remove => {
+            println!("{}", scheduler::remove()?);
+            Ok(())
+        }
+    }
 }

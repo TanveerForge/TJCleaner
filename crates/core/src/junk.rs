@@ -65,7 +65,8 @@ pub fn default_rules() -> Vec<(String, PathBuf, String)> {
             push("Thumbnails", cache.join("thumbnails"), "thumbnail cache");
             push("Trash", home.join(".local/share/Trash/files"), "trash contents");
             push("Temporary Files", std::env::temp_dir(), "system temp directory");
-            push("Logs", PathBuf::from("/var/log"), "system logs (readable ones)");
+            // NOTE: /var/log intentionally excluded — non-root users cannot
+            // delete system logs, so scanning them only creates failures.
             push("Package Cache", home.join(".cache/pacman/pkg"), "package downloads");
         }
         #[cfg(target_os = "macos")]

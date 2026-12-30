@@ -26,6 +26,31 @@ pub struct StartupItem {
     pub path: Option<PathBuf>,
     pub enabled: bool,
     pub kind: String,
+    /// Heuristic boot-cost rating: "High" / "Medium" / "Low"
+    /// (known heavyweight auto-starters vs. tiny helpers).
+    pub impact: String,
+}
+
+/// Rough boot-impact heuristic by program name/command keywords.
+/// This is a hint for review, not a measurement — Glary shows a
+/// similar rating; exact delay measurement needs boot tracing.
+pub fn impact_for(name: &str, command: &str) -> String {
+    const HIGH: &[&str] = &[
+        "teams", "spotify", "onedrive", "dropbox", "adobe", "creative cloud",
+        "docker", "vmware", "outlook", "slack", "discord", "steam", "zoom",
+        "telegram", "whatsapp", "google drive", "icloud", "skype", "epic games",
+    ];
+    const MEDIUM: &[&str] = &[
+        "update", "updater", "helper", "sync", "cloud", "service", "agent", "tray", "launcher",
+    ];
+    let hay = format!("{} {}", name, command).to_lowercase();
+    if HIGH.iter().any(|k| hay.contains(k)) {
+        "High".to_string()
+    } else if MEDIUM.iter().any(|k| hay.contains(k)) {
+        "Medium".to_string()
+    } else {
+        "Low".to_string()
+    }
 }
 
 pub fn list_startup() -> Vec<StartupItem> {
@@ -87,13 +112,17 @@ fn linux_list() -> Vec<StartupItem> {
                 .unwrap_or(false);
             let only_show = fields.contains_key("OnlyShowIn");
             let _ = only_show;
+            let item_name = fields.get("Name").cloned().unwrap_or_else(|| stem.clone());
+            let item_cmd = fields.get("Exec").cloned().unwrap_or_default();
+            let impact = impact_for(&item_name, &item_cmd);
             items.push(StartupItem {
-                name: fields.get("Name").cloned().unwrap_or_else(|| stem.clone()),
-                command: fields.get("Exec").cloned().unwrap_or_default(),
+                name: item_name,
+                command: item_cmd,
                 location: dir.display().to_string(),
                 path: Some(path),
                 enabled: !hidden && !gnome_off,
                 kind: "Autostart application".to_string(),
+                impact,
             });
         }
     }
@@ -103,33 +132,44 @@ fn linux_list() -> Vec<StartupItem> {
 #[cfg(target_os = "linux")]
 fn set_desktop_hidden(path: &Path, hidden: bool) -> Result<()> {
     let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    let desired = if hidden { "true" } else { "false" };
-    let mut done = false;
+    let hidden_str = if hidden { "true" } else { "false" };
+    let gnome_str = if hidden { "false" } else { "true" };
+
+    // Pass 1: within [Desktop Entry] only, update BOTH keys if present
+    // (the old code stopped at the first one, leaving stale values).
     let mut out_lines: Vec<String> = Vec::new();
+    let mut in_entry = false;
+    let mut found_key = false;
     for line in text.lines() {
         let trimmed = line.trim();
-        if (trimmed.starts_with("Hidden=") || trimmed.starts_with("X-GNOME-autostart-enabled=")) && !done {
-            if trimmed.starts_with("Hidden=") {
-                out_lines.push(format!("Hidden={}", desired));
-            } else {
-                out_lines.push(format!(
-                    "X-GNOME-autostart-enabled={}",
-                    if hidden { "false" } else { "true" }
-                ));
-            }
-            done = true;
+        if trimmed.starts_with('[') {
+            in_entry = trimmed.eq_ignore_ascii_case("[Desktop Entry]");
+            out_lines.push(line.to_string());
+            continue;
+        }
+        if in_entry && trimmed.starts_with("Hidden=") {
+            out_lines.push(format!("Hidden={}", hidden_str));
+            found_key = true;
+        } else if in_entry && trimmed.starts_with("X-GNOME-autostart-enabled=") {
+            out_lines.push(format!("X-GNOME-autostart-enabled={}", gnome_str));
+            found_key = true;
         } else {
             out_lines.push(line.to_string());
         }
-        if trimmed.starts_with("[Desktop Entry]") && !done {
-            // insert right after header if no suitable key follows — handled
-            // by the fallback below (append at end is still within group
-            // only if this is the last group; freedesktop files generated
-            // by apps usually have a single group, so this is safe).
-        }
     }
-    if !done {
-        out_lines.push(format!("Hidden={}", desired));
+    // Pass 2: neither key present -> insert Hidden= directly under the
+    // [Desktop Entry] header (NOT at EOF, which would land in the last
+    // [Desktop Action ...] group of multi-group files).
+    if !found_key {
+        if let Some(pos) = out_lines
+            .iter()
+            .position(|l| l.trim().eq_ignore_ascii_case("[Desktop Entry]"))
+        {
+            out_lines.insert(pos + 1, format!("Hidden={}", hidden_str));
+        } else {
+            out_lines.push("[Desktop Entry]".to_string());
+            out_lines.push(format!("Hidden={}", hidden_str));
+        }
     }
     fs::write(path, out_lines.join("\n") + "\n")?;
     Ok(())
@@ -173,13 +213,16 @@ fn windows_list() -> Vec<StartupItem> {
     for (hive, subkey, label) in run_keys {
         let Ok(key) = RegKey::predef(hive).open_subkey(subkey) else { continue };
         for (name, value) in key.enum_values().flatten() {
+            let command = value.to_string();
+            let impact = impact_for(&name, &command);
             items.push(StartupItem {
-                command: value.to_string(),
+                command,
                 path: None,
                 name,
                 location: label.to_string(),
                 enabled: true,
                 kind: "Registry Run entry".to_string(),
+                impact,
             });
         }
     }
@@ -188,13 +231,16 @@ fn windows_list() -> Vec<StartupItem> {
     for (hive, label) in [(HKEY_CURRENT_USER, "HKCU (disabled)"), (HKEY_LOCAL_MACHINE, "HKLM (disabled)")] {
         let Ok(key) = RegKey::predef(hive).open_subkey(vault) else { continue };
         for (name, value) in key.enum_values().flatten() {
+            let command = value.to_string();
+            let impact = impact_for(&name, &command);
             items.push(StartupItem {
-                command: value.to_string(),
+                command,
                 path: None,
                 name,
                 location: label.to_string(),
                 enabled: false,
                 kind: "Registry Run entry (disabled)".to_string(),
+                impact,
             });
         }
     }
@@ -209,13 +255,17 @@ fn windows_list() -> Vec<StartupItem> {
                 let fname = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let disabled = fname.ends_with(".disabled");
                 if fname.ends_with(".lnk") || fname.ends_with(".lnk.disabled") {
+                    let item_name = fname.trim_end_matches(".disabled").trim_end_matches(".lnk").to_string();
+                    let command = p.display().to_string();
+                    let impact = impact_for(&item_name, &command);
                     items.push(StartupItem {
-                        name: fname.trim_end_matches(".disabled").trim_end_matches(".lnk").to_string(),
-                        command: p.display().to_string(),
+                        name: item_name,
+                        command,
                         location: "Startup folder".to_string(),
                         path: Some(p),
                         enabled: !disabled,
                         kind: "Startup shortcut".to_string(),
+                        impact,
                     });
                 }
             }
@@ -296,13 +346,16 @@ fn macos_list() -> Vec<StartupItem> {
             let p = entry.path();
             if p.extension().map(|e| e == "plist").unwrap_or(false) {
                 let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                let command = p.display().to_string();
+                let impact = impact_for(&name, &command);
                 items.push(StartupItem {
-                    command: p.display().to_string(),
+                    command,
                     enabled: true,
                     path: Some(p),
                     name,
                     location: label.to_string(),
                     kind: "Launch agent/daemon".to_string(),
+                    impact,
                 });
             }
         }
@@ -366,4 +419,41 @@ pub fn set_startup_enabled(name_or_path: &str, enabled: bool) -> Result<String> 
         if enabled { "Enabled" } else { "Disabled" },
         item.name
     ))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    fn temp_desktop(contents: &str, tag: &str) -> PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("tjcleaner-test-{}-{}.desktop", std::process::id(), tag));
+        fs::write(&p, contents).unwrap();
+        p
+    }
+
+    #[test]
+    fn hidden_inserted_after_entry_header_not_at_eof() {
+        let path = temp_desktop("[Desktop Entry]\nName=Foo\nExec=foo\n\n[Desktop Action new]\nName=New\nExec=foo --new\n", "insert");
+        set_desktop_hidden(&path, true).unwrap();
+        let out = fs::read_to_string(&path).unwrap();
+        let hidden_pos = out.find("Hidden=true").expect("Hidden inserted");
+        let action_pos = out.find("[Desktop Action").unwrap();
+        assert!(hidden_pos < action_pos, "Hidden must be in Desktop Entry group, got:\n{}", out);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn both_keys_updated_when_present() {
+        let path = temp_desktop("[Desktop Entry]\nName=Foo\nExec=foo\nHidden=false\nX-GNOME-autostart-enabled=true\n", "bothkeys");
+        set_desktop_hidden(&path, true).unwrap();
+        let out = fs::read_to_string(&path).unwrap();
+        assert!(out.contains("Hidden=true"), "{}", out);
+        assert!(out.contains("X-GNOME-autostart-enabled=false"), "{}", out);
+        set_desktop_hidden(&path, false).unwrap();
+        let out = fs::read_to_string(&path).unwrap();
+        assert!(out.contains("Hidden=false"), "{}", out);
+        assert!(out.contains("X-GNOME-autostart-enabled=true"), "{}", out);
+        let _ = fs::remove_file(&path);
+    }
 }

@@ -57,20 +57,32 @@ These Glary tools require machinery a clean-room userspace clone should
 not pretend to have — building them properly is future work, listed
 honestly instead of shipping stubs that lie:
 
-1. **File Undelete / Disk Partition Recovery** — needs raw-disk parsing
-   for NTFS/ext4/APFS + admin raw device access.
+1. **File Undelete / Disk Partition Recovery (deep scan)** — needs
+   raw-disk parsing for NTFS/ext4/APFS + admin raw device access.
+   The safe Trash/Recycle-Bin subset shipped in v0.2 (`recover`).
 2. **Registry Defrag** — needs boot-time hive compaction; doing it live
    to a running hive is how you corrupt Windows.
-3. **Drivers Manager** — needs SetupAPI/driver-store enumeration and
-   signed-driver update channels (Windows Driver Kit territory).
-4. **Software Update** — can be done properly on Windows via `winget`
-   enumeration; Linux equivalent is distro-specific. Candidate for v0.2.
+3. ~~**Drivers Manager**~~ — implemented in v0.2 as a *read-only*
+   inventory via each OS's own tool (`driverquery` / `/proc/modules` /
+   `kextstat`). Driver *updates* remain with Windows Update / the
+   distro; TJCleaner does not pretend to serve signed drivers.
+4. ~~**Software Update**~~ — implemented in v0.2 as a read-only listing
+   through the OS package tool (`winget upgrade`, `apt list
+   --upgradable`, `dnf check-update`, `checkupdates`,
+   `softwareupdate -l`). Applying updates stays with that tool.
 5. **Malware Hunter** (sister product) — signature/heuristic AV engine;
    out of scope for a maintenance suite clone.
-6. **Scheduled/auto maintenance (Pro)** — trivial to add later via
-   Task Scheduler/cron/systemd-timers invoking `oneclick --yes`;
-   intentionally left as a one-line `schtasks`/cron recipe for the user
-   rather than a background service in v1.
+6. ~~**Scheduled/auto maintenance (Pro)**~~ — implemented in v0.2:
+   `schedule install` registers a weekly `oneclick --yes` with Task
+   Scheduler / crontab / LaunchAgent. No background service of our own.
+
+Also implemented in v0.2 beyond the original roadmap list:
+- **File Undelete (Trash edition)** — restore/purge items still in the
+  Recycle Bin / Trash with original paths and no-overwrite safety.
+  Deep carving of formatted media still needs raw-device filesystem
+  parsing (roadmap item 1) and is not faked.
+- **System Restore points** — read-only listing (Windows restore
+  points, Timeshift snapshots, APFS local snapshots).
 
 ## Behavioural details worth copying (and kept)
 

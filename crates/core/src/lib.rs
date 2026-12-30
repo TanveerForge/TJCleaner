@@ -11,6 +11,7 @@
 //! not deleted; Linux registry-equivalents are renamed to `.bak`).
 
 pub mod context_menu;
+pub mod drivers;
 pub mod crypto;
 pub mod disk;
 pub mod duplicates;
@@ -25,6 +26,10 @@ pub mod shredder;
 pub mod startup;
 pub mod system_info;
 pub mod uninstall;
+pub mod updates;
+pub mod restore;
+pub mod recover;
+pub mod scheduler;
 pub mod util;
 
 pub use util::{format_bytes, CleanReport};
